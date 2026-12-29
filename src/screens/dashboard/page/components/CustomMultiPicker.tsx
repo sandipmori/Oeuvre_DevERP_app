@@ -1,0 +1,657 @@
+
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  Text,
+  TouchableOpacity,
+  View,
+  ScrollView,
+  Platform,
+  Modal,
+  TextInput,
+  Pressable,
+  Keyboard,
+  BackHandler,
+} from "react-native";
+
+import { useAppDispatch } from "../../../../store/hooks";
+import { styles } from "../page_style";
+import { ERP_COLOR_CODE } from "../../../../utils/constants";
+import { getDDLThunk } from "../../../../store/slices/dropdown/thunk";
+import MaterialIcons from "@react-native-vector-icons/material-icons";
+import FullViewLoader from "../../../../components/loader/FullViewLoader";
+import useTranslations from "../../../../hooks/useTranslations";
+import InputError from "../../../../components/error/InputError";
+import NoData from "../../../../components/no_data/NoData";
+
+const CustomMultiPicker = ({
+  isValidate,
+  label,
+  selectedValue,
+  onValueChange,
+  item,
+  errors,
+  dtext,
+  isFromChild = false,
+  theme  
+}: any) => {
+  const dispatch = useAppDispatch();
+  const { t } = useTranslations();
+   const isDark = theme === "dark";
+
+  const [open, setOpen] = useState(false);
+  const [options, setOptions] = useState<any[]>([]);
+  const [loader, setLoader] = useState(false);
+  const [search, setSearch] = useState("");
+
+  // Final selected values
+  const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
+
+  // Temporary selections inside modal
+  const [tempSelectedOptions, setTempSelectedOptions] = useState<string[]>([]);
+
+  // API cache
+  const optionsCache = useRef<{ [key: string]: any[] }>({});
+
+  // Initialize selected options
+  useEffect(() => {
+    const value = dtext || selectedValue || "";
+
+    if (value) {
+      setSelectedOptions(
+        value
+          .split(",")
+          .map((s: string) => s.trim())
+          .filter(Boolean)
+      );
+    } else {
+      setSelectedOptions([]);
+    }
+  }, [dtext, selectedValue]);
+
+  // Filter options
+  const filteredOptions = useMemo(() => {
+    if (!search.trim()) return options;
+
+    return options.filter((opt: any) =>
+      opt?.name?.toLowerCase().includes(search.toLowerCase().trim())
+    );
+  }, [options, search]);
+
+  // Open modal and fetch options
+  const handleOpen = useCallback(async () => {
+    if (item?.disabled === "1") return;
+
+    setTempSelectedOptions([...selectedOptions]);
+    setSearch("");
+    setOpen(true);
+
+    if (item?.dtlid && optionsCache.current[item.dtlid]) {
+      setOptions(optionsCache.current[item.dtlid]);
+      return;
+    }
+
+    setLoader(true);
+
+    try {
+      const res = await dispatch(
+        getDDLThunk({
+          dtlid: item?.dtlid,
+          where: item?.ddlwhere,
+        })
+      ).unwrap();
+
+      const data = res?.data ?? [];
+
+      setOptions(data);
+
+      if (item?.dtlid) {
+        optionsCache.current[item.dtlid] = data;
+      }
+    } catch (error) {
+      setOptions([]);
+    } finally {
+      setLoader(false);
+    }
+  }, [dispatch, item?.dtlid, item?.ddlwhere, item?.disabled, selectedOptions]);
+
+  // Close modal
+  const handleClose = useCallback(() => {
+    Keyboard.dismiss();
+    setOpen(false);
+    setSearch("");
+  }, []);
+
+  // Android back button
+  useEffect(() => {
+    if (!open) return;
+
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        handleClose();
+        return true;
+      }
+    );
+
+    return () => subscription.remove();
+  }, [open, handleClose]);
+
+  // Toggle selection
+  const toggleOption = (name: string) => {
+    setTempSelectedOptions((prev) =>
+      prev.includes(name)
+        ? prev.filter((value) => value !== name)
+        : [...prev, name]
+    );
+  };
+
+  // Select all filtered options
+  const handleSelectAll = () => {
+    const filteredNames = filteredOptions.map((opt: any) => opt?.name);
+
+    const allSelected = filteredNames.every((name: string) =>
+      tempSelectedOptions.includes(name)
+    );
+
+    if (allSelected) {
+      setTempSelectedOptions((prev) =>
+        prev.filter((name) => !filteredNames.includes(name))
+      );
+    } else {
+      setTempSelectedOptions((prev) =>
+        Array.from(new Set([...prev, ...filteredNames]))
+      );
+    }
+  };
+
+  // Clear all selections
+  const handleClearAll = () => {
+    setTempSelectedOptions([]);
+  };
+
+  // Save selection
+  const handleDone = () => {
+    setSelectedOptions(tempSelectedOptions);
+
+    // Existing parent API compatibility
+    onValueChange(tempSelectedOptions.join(","));
+
+    handleClose();
+  };
+
+  const allFilteredSelected =
+    filteredOptions.length > 0 &&
+    filteredOptions.every((opt: any) =>
+      tempSelectedOptions.includes(opt?.name)
+    );
+
+  return (
+    <View style={{ marginBottom: Platform.OS === "android" ? 6 : 8 }}>
+
+      {/* Label */}
+      <View style={{ flexDirection: "row", marginBottom: 6 }}>
+        <Text style={styles.label}>{label}</Text>
+
+        {item?.tooltip !== label && (
+          <Text> - ( {item?.tooltip} ) </Text>
+        )}
+
+        {item?.mandatory === "1" && (
+          <Text style={{ color: ERP_COLOR_CODE.ERP_ERROR }}>*</Text>
+        )}
+      </View>
+
+      {/* Picker Field */}
+      <TouchableOpacity
+        style={[
+          styles.pickerBox,
+          item?.disabled === "1" && styles.disabledBox,
+          errors[item?.field] && {
+            borderColor: ERP_COLOR_CODE.ERP_ERROR,
+          },
+          isDark && {
+            backgroundColor: "#1B2029",
+            borderColor: "#303744",
+          },
+        ]}
+        onPress={handleOpen}
+        activeOpacity={0.7}
+        disabled={item?.disabled === "1"}
+      >
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              color: selectedOptions.length
+                ? isDark ? "#FFFFFF" : "#202938"
+                : isDark ? "#A6ADBA" : "#778194",
+              flex: 1,
+            }}
+            numberOfLines={2}
+          >
+            {selectedOptions.length
+              ? selectedOptions.join(", ")
+              : `${t("text.text34")} ${label}`}
+          </Text>
+
+          {selectedOptions.length > 0 && (
+            <Text
+              style={{
+                fontSize: 11,
+                color: isDark ? "#A6ADBA" : "#778194",
+                marginTop: 3,
+              }}
+            >
+              {selectedOptions.length} items selected
+            </Text>
+          )}
+        </View>
+
+        <MaterialIcons
+          name="keyboard-arrow-down"
+          size={24}
+          color={isDark ? "#A6ADBA" : "#778194"}
+        />
+      </TouchableOpacity>
+
+      {/* Bottom Sheet Modal */}
+      <Modal
+        visible={open}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={handleClose}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: "flex-end",
+            backgroundColor: "rgba(0,0,0,0.45)",
+          }}
+        >
+
+          {/* Backdrop */}
+          <Pressable
+            style={{
+              flex: 1,
+            }}
+            onPress={handleClose}
+          />
+
+          {/* Bottom Sheet */}
+          <View
+            style={{
+              backgroundColor: isDark ? "#1B2029" : "#FFFFFF",
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderWidth: 1,
+              borderColor: isDark ? "#303744" : "#E9EDF3",
+              height: "85%",
+              paddingBottom: Platform.OS === "ios" ? 25 : 12,
+              overflow: "hidden",
+            }}
+          >
+
+            {/* Header */}
+            <View
+              style={{
+                alignItems: "center",
+                paddingTop: 10,
+                paddingBottom: 14,
+              }}
+            >
+              <View
+                style={{
+                  width: 42,
+                  height: 5,
+                  borderRadius: 10,
+                  backgroundColor: isDark ? "#303744" : "#E9EDF3",
+                }}
+              />
+            </View>
+
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingHorizontal: 18,
+                paddingBottom: 16,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 18,
+                    fontWeight: "700",
+                    color: isDark ? "#FFFFFF" : "#202938",
+                  }}
+                >
+                  Select {label}
+                </Text>
+
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: isDark ? "#A6ADBA" : "#778194",
+                    marginTop: 4,
+                  }}
+                >
+                  Choose one or more options
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={handleClose}
+                hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  backgroundColor: isDark ? "#263553" : "#F5F7FB",
+                  borderWidth: 1,
+                  borderColor: isDark ? "#303744" : "#E9EDF3",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <MaterialIcons
+                  name="close"
+                  size={24}
+                  color={isDark ? "#FFFFFF" : "#202938"}
+                />
+              </TouchableOpacity>
+            </View>
+
+            {/* Selected Count */}
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginBottom: 14,
+                padding: 12,
+                borderRadius: 10,
+                backgroundColor: isDark ? "#222A36" : "#E8EDFF",
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <MaterialIcons
+                  name="check-circle"
+                  size={18}
+                  color={isDark ? "#263553" : ERP_COLOR_CODE.ERP_APP_COLOR}
+                />
+
+                <Text
+                  style={{
+                    marginLeft: 7,
+                    color: isDark ? "#FFFFFF" : "#202938",
+                    fontSize: 13,
+                    fontWeight: "600",
+                  }}
+                >
+                  {tempSelectedOptions.length} Selected
+                </Text>
+              </View>
+
+              <TouchableOpacity onPress={handleClearAll}>
+                <Text
+                  style={{
+                    color: isDark ? "#263553" : ERP_COLOR_CODE.ERP_APP_COLOR,
+                    fontSize: 13,
+                    fontWeight: "600",
+                  }}
+                >
+                  Clear All
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Search */}
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginBottom: 14,
+                height: 46,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: isDark ? "#303744" : "#E9EDF3",
+                flexDirection: "row",
+                alignItems: "center",
+                paddingHorizontal: 12,
+              }}
+            >
+              <MaterialIcons
+                name="search"
+                size={22}
+                color={isDark ? "#A6ADBA" : "#778194"}
+              />
+
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search options..."
+                placeholderTextColor={isDark ? "#A6ADBA" : "#778194"}
+                style={{
+                  flex: 1,
+                  marginLeft: 8,
+                  paddingVertical: 0,
+                  color: isDark ? "#FFFFFF" : "#202938",
+                  fontSize: 14,
+                }}
+              />
+
+              {search.length > 0 && (
+                <TouchableOpacity onPress={() => setSearch("")}>
+                  <MaterialIcons
+                    name="cancel"
+                    size={20}
+                    color={isDark ? "#A6ADBA" : "#778194"}
+                  />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* List Header */}
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+                paddingHorizontal: 18,
+                marginBottom: 10,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: "700",
+                  color: isDark ? "#A6ADBA" : "#778194",
+                }}
+              >
+                AVAILABLE OPTIONS ({filteredOptions.length})
+              </Text>
+
+              <TouchableOpacity onPress={handleSelectAll}>
+                <Text
+                  style={{
+                    color: isDark ? "#263553" : ERP_COLOR_CODE.ERP_APP_COLOR,
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  {allFilteredSelected ? "Deselect All" : "Select All"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Options List */}
+            <View style={{ flex: 1 }}>
+              {loader ? (
+                <FullViewLoader isShowTop={false} />
+              ) : filteredOptions.length > 0 ? (
+                <ScrollView
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{
+                    paddingHorizontal: 16,
+                    paddingBottom: 15,
+                  }}
+                >
+                  {filteredOptions.map((opt: any, index: number) => {
+                    const isSelected = tempSelectedOptions.includes(
+                      opt?.name
+                    );
+
+                    return (
+                      <TouchableOpacity
+                        key={`${opt?.value ?? opt?.name}-${index}`}
+                        activeOpacity={0.7}
+                        onPress={() => toggleOption(opt?.name)}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          paddingVertical: 14,
+                          paddingHorizontal: 14,
+                          marginBottom: 9,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: isSelected
+                            ? isDark ? "#A6ADBA" : ERP_COLOR_CODE.ERP_APP_COLOR
+                            : isDark ? "#303744" : "#E9EDF3",
+                          backgroundColor: isSelected
+                            ? isDark ? "#263553" : "#E8EDFF"
+                            : isDark ? "#1B2029" : "#FFFFFF",
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={{
+                              fontSize: 14,
+                              fontWeight: isSelected ? "700" : "500",
+                              color: isDark ? "#FFFFFF" : "#202938",
+                            }}
+                          >
+                            {opt?.name}
+                          </Text>
+                        </View>
+
+                        <MaterialIcons
+                          name={
+                            isSelected
+                              ? "check-circle"
+                              : "radio-button-unchecked"
+                          }
+                          size={23}
+                          color={
+                            isSelected
+                              ? "#FFFFFF"
+                              : isDark ? "#A6ADBA" : "#778194"
+                          }
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : (
+                <View
+                  style={{
+                    flex: 1,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <NoData isShowTop={false} />
+                  {search.length > 0 && (
+                    <Text
+                      style={{
+                        marginTop: 8,
+                        color: isDark ? "#A6ADBA" : "#778194",
+                        fontSize: 12,
+                      }}
+                    >
+                      No matching options found
+                    </Text>
+                  )}
+                </View>
+              )}
+            </View>
+
+            {/* Footer Buttons */}
+            <View
+              style={{
+                flexDirection: "row",
+                paddingHorizontal: 16,
+                paddingTop: 12,
+                borderTopWidth: 1,
+                borderTopColor: isDark ? "#303744" : "#E9EDF3",
+                gap: 10,
+              }}
+            >
+              <TouchableOpacity
+                onPress={handleClose}
+                style={{
+                  flex: 1,
+                  height: 46,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: isDark ? "#303744" : "#E9EDF3",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: isDark ? "#FFFFFF" : "#202938",
+                    fontSize: 14,
+                    fontWeight: "600",
+                  }}
+                >
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleDone}
+                style={{
+                  flex: 1,
+                  height: 46,
+                  borderRadius: 10,
+                  backgroundColor: isDark ? "#263553" : ERP_COLOR_CODE.ERP_APP_COLOR,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#FFFFFF",
+                    fontSize: 14,
+                    fontWeight: "700",
+                  }}
+                >
+                  Done ({tempSelectedOptions.length})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+          </View>
+        </View>
+      </Modal>
+
+      {/* Validation */}
+      {errors[item?.field] && (
+        <InputError error={errors[item?.field]} />
+      )}
+    </View>
+  );
+};
+
+export default memo(CustomMultiPicker);
